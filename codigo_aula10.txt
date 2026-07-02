@@ -1,0 +1,527 @@
+﻿===== package.json =====
+{
+  "name": "aula10",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "node --watch src/server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "dotenv": "^17.4.2",
+    "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.3",
+    "uuid": "^14.0.1"
+  }
+}
+
+
+
+===== src\controler\auth-controler.js =====
+const usersModel = require("../models/users-model")
+const jwt = require('jsonwebtoken')
+const bcrypt = require('bcrypt')
+
+module.exports = {
+    // post /register
+    register: (req, res ) => {
+        const {name, email, password} = req.body
+
+        if (typeof name !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
+        return res.status(400).json({ message: 'Todos os campos sÃ£o obrigatÃ³rios' })
+    }
+
+        const existsUser = usersModel.getUserByEmail(email) 
+
+        if(existsUser){
+            return res.status(400).json({message: 'email ja cadastrado'})
+        }
+
+        const newUser = usersModel.createUser(name, email, password)
+
+        return res.status(201).json({...newUser, password: undefined})
+    },
+    // post /login
+    login: (req, res) =>{
+        const {email, password} = req.body
+
+        if ( typeof email !== 'string' || typeof password !== 'string') {
+        return res.status(400).json({ message: 'Email ou senha invÃ¡lidos' })
+        }
+
+        const user = usersModel.getUserByEmail(email)
+
+        if(!user){
+            return res.status(400).json({ message: 'Email nÃ£o encontrado' })
+        }
+
+        const validPassword = bcrypt.compareSync(password, user.password)
+
+        if(!validPassword) {
+            return res.status(400).json({ message: 'Email ou senha nÃ£o localizados' })
+        }
+
+        const payLoad = {id: user.id, name: user.name, email: user.email}
+
+        const token = jwt.sign(payLoad, process.env.JWT_KEY)
+
+
+
+       return res.status(200).json({user: payLoad, token: token})
+}
+}
+
+
+===== src\controler\books-controler.js =====
+const model_books = require('../models/books-model')
+
+module.exports = {
+    books: (req, res) =>{
+        const books = model_books.getAllBooks()
+
+       return res.status(200).json(books)
+    },
+
+    booksById: (req, res) =>{
+        const {id} = req.params
+
+        const book = model_books.getBookById(id)
+
+        if(!book){
+          return  res.status(404).json({message: "Livro nÃ£o encontrado"})
+        }
+
+      return  res.status(200).json(book)
+    },
+
+    createBook: (req, res) =>{
+        const {title, author, quantityAvailable} = req.body
+
+        const book = {
+            title: title,
+            author: author,
+            quantityAvailable: quantityAvailable
+        }
+
+        const newBook = model_books.createBook(book)
+
+        if(!newBook){
+          return  res.status(400).json({message: "Falha ao criar livro!"})
+        }
+
+      return res.status(201).json(newBook)
+    },
+
+    upDateBook: (req, res) => {
+        const {id, title, author, quantityAvailable} = req.body
+
+        if (typeof id !== 'string' || typeof title !== 'string' || typeof author !== 'string' || typeof quantityAvailable !== 'number') {
+            return res.status(400).json({message: 'dados invÃ¡lidos'})
+        }
+
+        const book = {
+            title, author, quantityAvailable
+        }
+
+        const updateBook = model_books.updateBook(id, book)
+
+        if(!updateBook){
+           return res.status(400).json({message: 'Erro ao atualizar livro'})
+        }
+
+       return res.status(200).json(updateBook)
+    },
+
+    deleteBook: (req, res) =>{
+        const {id} = req.params
+
+        const deleteBooks = model_books.deleteBook(id)
+
+        if(!deleteBooks){
+          return res.status(400).json({message: "Erro ao deletar livro"})
+        }
+
+        const books = model_books.getAllBooks()
+
+        return res.status(200).json(books)
+    }
+}
+
+
+===== src\controler\laoan-controler.js =====
+const loans = require('../models/loan-mdel')
+
+module.exports = {
+    show: (req, res) =>{
+        const loan = loans.getLoans()
+        return res.json(loan)
+    },
+
+    createLoan: (req, res, next) =>{
+        try {
+        const {idBook, idUser} = req.body
+
+        if(!idBook || !idUser){
+            return res.status(400).json({message: 'Ids invÃ¡lidos'})
+        }
+
+        const newLoan = loans.createLoan(idBook, idUser)
+
+        if(!newLoan){
+           return res.status(400).json({message: 'Erro ao criar emprestimo'})
+        }
+
+        return res.status(201).json(newLoan)
+        } catch (error) {
+            next(error)
+        } 
+    },
+
+    returnedLoan: (req, res, next) => {
+        try {
+            const {idLoan, idBook} = req.body
+
+            if(!idLoan){
+            return res.status(400).json({message: 'Emprestimo nÃ£o localizado'})
+            }
+
+            const loan = loans.returned(idLoan, idBook)
+
+            if(!loan) {
+                return res.status(400).json({message: 'Erro ao devolver livro'})
+            }
+
+            return res.status(200).json(loan)
+        } catch (error) {
+            next(error)
+        }
+    }
+}
+
+
+===== src\error\http-error.js =====
+module.exports = class HttpError extends Error{
+        constructor(status, message){
+            super(message)
+            this.status = status
+            this.message = message
+        }
+    
+}
+
+
+===== src\middleware\auth-middleware.js =====
+const jwt = require('jsonwebtoken')
+const usersModel = require('../models/users-model')
+
+module.exports = {
+    autenticated: (req, res, next) =>{
+        const header = req.headers.authorization
+        console.log(header)
+        if(!header){
+           return res.status(400).json({message: 'UsuÃ¡rio nÃ£o autenticado'})
+        }
+
+        const token = header.split(' ')[1]
+        console.log(token)
+        if(!token) return res.status(401).json({message: 'Token invÃ¡lido 1'})
+
+        try {
+            const {id} = jwt.verify(token, process.env.JWT_KEY)
+
+            if(!id) return res.status(404).json({message: 'Id nÃ£o localizado'})
+
+            const user = usersModel.getUserById(id)
+
+            if(!user) return res.status(404).json({message: 'UsÃ¡rio nÃ£o localizado'})
+
+            req.user = user
+            next()
+
+        } catch (error) {
+            console.log(error.message)
+           return res.status(401).json({message: 'token invÃ¡lido 2'})
+        }
+    }
+}
+
+
+===== src\middleware\error-middleware.js =====
+const HttpError = require("../error/http-error")
+
+module.exports = (error, req, res, next) => {
+    console.log(error instanceof HttpError);
+    console.log(error.status);
+    console.log(error);
+    if(error){
+        if(error instanceof HttpError){
+          return  res.status(error.status).json({message: error.message})
+        } else{
+          return res.status(500).json({message: error.message}) 
+        }
+    }
+    else{
+        next()
+    }    
+}
+
+
+
+
+===== src\models\books-model.js =====
+const HttpError = require('../error/http-error')
+const uuid = require('uuid').v4
+
+let books = [
+  { id: '1', title: 'Book One', author: 'Author One', quantityAvailable: 5 },
+  { id: '2', title: 'Book Two', author: 'Author Two', quantityAvailable: 3 }
+]
+
+
+module.exports = {
+  getAllBooks: () => {return books.map(book => ({ id: book.id, title: book.title }))},
+
+  getBookById: (id) => {return books.find(book => book.id === id)},
+
+  createBook: (book) => {
+
+    const {title, author, quantityAvailable} = book
+
+    const newBook = {
+      id: uuid(),
+      title: title,
+      author: author,
+      quantityAvailable: quantityAvailable
+    }
+    books.push(newBook)
+    return newBook
+  },
+
+  updateBook: (id, updatedBook) => {
+    const bookIndex = books.findIndex(book => book.id === id)
+
+    if (bookIndex === -1) throw new HttpError(404, 'Livro nÃ£o encontrado no sistema!')
+    books[bookIndex] = { ...books[bookIndex], ...updatedBook }
+
+    return books[bookIndex]
+  },
+
+  deleteBook: (id) => {
+    const bookIndex = books.findIndex(book => book.id === id)
+
+    if (bookIndex === -1) throw new HttpError(404, 'Livro nÃ£o encontra no sistema!')
+
+    const deletedBook = books[bookIndex]
+
+    books = books.filter(book => book.id !== id)
+    
+    return deletedBook
+  },
+
+  loanBook: (id) =>{
+    const bookIndex = books.findIndex(book => book.id === id)
+
+    if(bookIndex === -1){
+      throw new HttpError(404, 'Livro nÃ£o encontrado')
+    }
+
+    if(books[bookIndex].quantityAvailable < 1){
+      throw new HttpError(400, 'Livro em falta no estoque')
+    }
+
+    const ajustedBook = books[bookIndex].quantityAvailable -= 1
+
+    return(books[bookIndex])
+  },
+
+  returedBook: (id) => {
+    const bookIndex = books.findIndex(book => book.id === id)
+
+    if(bookIndex === -1){
+      throw new HttpError(404, 'Livro nÃ£o encontrado')
+    }
+
+    const returnedBook = books[bookIndex].quantityAvailable += 1
+    return(returnedBook)
+  }
+}
+
+
+===== src\models\loan-mdel.js =====
+const uuid = require('uuid').v4
+const HttpError = require('../error/http-error')
+const books = require('./books-model')
+
+let loans = [
+    {id: "1", idBook: "1", idUser: "1", dataLoan: "2026-07-01", returnData: "2026-06-14", returned: false, late: false}
+]
+
+module.exports ={
+    getLoans: () =>{
+        return loans
+    },
+
+    getLoanId: (id) => {
+        const loan = loans.find(book => book.id === id)
+        return loan
+    },
+
+    createLoan: (idBook, idUser,) =>{
+
+        books.loanBook(idBook)
+
+        const dataLoan = new Date()
+        const returnData = new Date(dataLoan)
+        returnData.setDate(dataLoan.getDate() + 14)
+
+        const loan ={
+            id: uuid(),
+            idBook: idBook,
+            idUser: idUser,
+            dataLoan: dataLoan,
+            returnData: returnData,
+            returned: false,
+            late: false
+        }
+    
+        loans.push(loan)
+
+        return(loan)
+    },
+
+    returned: (idLoan, idBook) =>{
+        const loanIndex = loans.findIndex(loan => loan.id === idLoan)
+
+        const dateToday = new Date()
+
+        if(loanIndex === -1) throw new HttpError(404, 'Emprestimo nÃ£o localizado!')
+
+        const bookLoan = loans[loanIndex]
+
+        const isLate = new Date(bookLoan.returnData).getTime() < dateToday.getTime()
+
+        if(isLate){
+            loans[loanIndex].late = isLate
+        } else {
+            loans[loanIndex].late = false
+        }
+
+        books.returedBook(bookLoan.idBook)
+
+        loans[loanIndex].returned = true
+
+        return loans[loanIndex]
+    }
+}
+
+
+===== src\models\users-model.js =====
+const uuid = require('uuid').v4
+const bcrypt = require('bcrypt')
+
+const users = [
+  { id: '1', name: 'Isaac Pontes', email: 'isaac@email.com', password: '123456' },
+  { id: '2', name: 'John Doe', email: 'john@email.com', password: '0000' }
+]
+
+
+module.exports = {
+    getAllUsers: () => users,
+
+    getUserById: (id) => {return users.find(user => user.id === id)},
+
+     getUserByEmail: (email) => {return users.find(user => user.email === email)},
+
+     createUser: (name, email, password) => {
+    const newUser = {
+      id: uuid(),
+      name,
+      email,
+      password: bcrypt.hashSync(password, 10)
+    }
+    users.push(newUser)
+    console.log(users)
+    return newUser
+  }
+}
+
+
+===== src\rotas\auth-rotas.js =====
+const express = require('express')
+const authControler = require('../controler/auth-controler')
+const authMiddleware = require('../middleware/auth-middleware')
+const auth_rotas = express.Router()
+
+auth_rotas.post('/register', authControler.register)
+auth_rotas.post('/login', authControler.login)
+
+auth_rotas.get('/auth/dashboard', authMiddleware.autenticated, (req, res) => {
+    res.json({message: 'teste'})
+})
+
+module.exports = auth_rotas
+
+
+===== src\rotas\books-rotas.js =====
+const express = require('express')
+const authControler = require('../controler/auth-controler')
+const authMiddleware = require('../middleware/auth-middleware')
+const booksModel = require('../models/books-model')
+const booksControler = require('../controler/books-controler')
+const books = express.Router()
+
+books.get('/books', booksControler.books)
+books.get('/books/:id', booksControler.booksById)
+
+books.post("/books", booksControler.createBook)
+books.post("/books/update", booksControler.upDateBook)
+
+books.delete("/books/delete/:id", booksControler.deleteBook)
+
+module.exports = books
+
+
+===== src\rotas\loans-rotas.js =====
+const express = require('express')
+const loans = require('../controler/laoan-controler')
+const authMiddleware = require('../middleware/auth-middleware')
+const loans_routes = express.Router()
+
+
+loans_routes.get('/loans', loans.show)
+loans_routes.post('/loans', authMiddleware.autenticated, loans.createLoan)
+loans_routes.post('/loans/returned', loans.returnedLoan)
+
+module.exports = loans_routes
+
+
+===== src\server.js =====
+require('dotenv').config()
+const express = require('express')
+const auth_rotas = require('./rotas/auth-rotas')
+const books_rotas = require('./rotas/books-rotas')
+const loans_rotas = require('./rotas/loans-rotas')
+const errorMiddleware = require('./middleware/error-middleware')
+
+const app = express()
+
+app.use(express.json())
+
+app.use("/auth", auth_rotas)
+app.use("/api", books_rotas)
+app.use("/books", loans_rotas)
+
+
+app.use(errorMiddleware)
+
+const PORT = process.env.PORT || 3000
+
+app.listen(PORT, () =>{
+    console.log('Servidor iniciado!')
+})
+
